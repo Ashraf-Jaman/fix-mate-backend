@@ -87,6 +87,20 @@ router.post("/", upload.single("image"), async (req: Request, res: Response) => 
       return;
     }
 
+    const db = await getDb();
+
+    // Only technicians can add a service
+    const user = await db
+      .collection("user")
+      .findOne({ email: technicianEmail.trim() });
+    if (!user || user.role !== "technician") {
+      res.status(403).json({
+        success: false,
+        message: "Only registered technicians can upload services.",
+      });
+      return;
+    }
+
     const imageUrl = req.file
       ? `${req.protocol}://${req.get("host")}/uploads/${req.file.filename}`
       : "";
@@ -107,7 +121,6 @@ router.post("/", upload.single("image"), async (req: Request, res: Response) => 
       createdAt: new Date(),
     };
 
-    const db = await getDb();
     const result = await db.collection("services").insertOne(serviceDoc);
 
     res.status(201).json({
@@ -133,7 +146,7 @@ router.get("/", async (_req: Request, res: Response) => {
     const db = await getDb();
     const services = await db
       .collection("services")
-      .find({})
+      .find({ approvalStatus: "approved", isAvailable: { $ne: false } })
       .sort({ createdAt: -1 })
       .toArray();
 
@@ -202,7 +215,29 @@ router.post("/:id/requests", async (req: Request, res: Response) => {
       return;
     }
 
+    if (!customerEmail?.trim()) {
+      res.status(401).json({
+        success: false,
+        message: "Please sign in as a customer to book a service.",
+      });
+      return;
+    }
+
     const db = await getDb();
+
+    // Only customers can book services
+    const customer = await db
+      .collection("user")
+      .findOne({ email: customerEmail.trim() });
+    const customerRole = customer?.role || "customer";
+    if (!customer || customerRole !== "customer") {
+      res.status(403).json({
+        success: false,
+        message: "Only customers can book services.",
+      });
+      return;
+    }
+
     const service = await db
       .collection("services")
       .findOne({ _id: new ObjectId(id) });
@@ -212,17 +247,46 @@ router.post("/:id/requests", async (req: Request, res: Response) => {
       return;
     }
 
+    if (service.approvalStatus !== "approved" || service.isAvailable === false) {
+      res.status(403).json({
+        success: false,
+        message: "This service is not currently published for booking.",
+      });
+      return;
+    }
+
+    // One customer can book a service once at a time (until completed & paid, or rejected)
+    const existingActive = await db.collection("serviceRequests").findOne({
+      serviceId: new ObjectId(id),
+      customerEmail: customerEmail.trim(),
+      $or: [
+        { status: { $in: ["pending", "accepted"] } },
+        { status: "completed", paymentStatus: { $ne: "paid" } },
+      ],
+    });
+
+    if (existingActive) {
+      res.status(409).json({
+        success: false,
+        message:
+          "You already have an active or unpaid booking for this service.",
+      });
+      return;
+    }
+
     const requestDoc = {
       serviceId: new ObjectId(id),
       serviceTitle: service.title,
       basePrice: Number(service.basePrice) || 0,
       technicianEmail: service.technicianEmail,
-      customerEmail: customerEmail?.trim() || "",
+      customerEmail: customerEmail.trim(),
       phone: phone.trim(),
       address: address.trim(),
       preferredDate: preferredDate?.trim() || "",
       problemDescription: problemDescription.trim(),
       status: "pending",
+      paymentStatus: "unpaid",
+      paymentMethod: null,
       createdAt: new Date(),
     };
 

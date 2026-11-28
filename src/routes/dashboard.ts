@@ -25,6 +25,9 @@ router.get("/customer", async (req: Request, res: Response) => {
     const pending = requests.filter(
       (r) => r.status === "pending" || r.status === "accepted",
     ).length;
+    const totalSpent = requests
+      .filter((r) => r.paymentStatus === "paid")
+      .reduce((sum, r) => sum + (Number(r.basePrice) || 0), 0);
 
     res.json({
       success: true,
@@ -32,9 +35,9 @@ router.get("/customer", async (req: Request, res: Response) => {
         totalBookings,
         completed,
         pending,
-        totalSpent: completed * 1200,
+        totalSpent,
       },
-      recentBookings: requests.slice(0, 10),
+      recentBookings: requests,
     });
   } catch (error) {
     console.error("Customer dashboard error:", error);
@@ -69,14 +72,16 @@ router.get("/technician", async (req: Request, res: Response) => {
       (r) => r.status === "pending" || r.status === "accepted",
     ).length;
 
-    const completedCount = requests.filter((r) => r.status === "completed").length;
+    const totalEarnings = requests
+      .filter((r) => r.paymentStatus === "paid")
+      .reduce((sum, r) => sum + (Number(r.basePrice) || 0), 0);
 
     res.json({
       success: true,
       stats: {
         totalServices: services.length,
         activeBookings,
-        totalEarnings: completedCount * 1500 + activeBookings * 800,
+        totalEarnings,
       },
       services,
       bookingRequests: requests,
@@ -101,10 +106,9 @@ router.get("/admin", async (_req: Request, res: Response) => {
       db.collection("serviceRequests").find({}).sort({ createdAt: -1 }).toArray(),
     ]);
 
-    const totalRevenue = services.reduce(
-      (sum, s) => sum + (Number(s.basePrice) || 0),
-      0,
-    );
+    const totalRevenue = requests
+      .filter((r) => r.paymentStatus === "paid")
+      .reduce((sum, r) => sum + (Number(r.basePrice) || 0), 0);
 
     res.json({
       success: true,
@@ -163,6 +167,86 @@ router.patch("/requests/:id", async (req: Request, res: Response) => {
   } catch (error) {
     console.error("Update request status error:", error);
     res.status(500).json({ success: false, message: "Failed to update request." });
+  }
+});
+
+/**
+ * POST /api/dashboard/requests/:id/pay
+ * Customer pays for a completed booking using "online" or "cash".
+ */
+router.post("/requests/:id/pay", async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    if (!ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: "Invalid booking ID." });
+      return;
+    }
+
+    const { paymentMethod, customerEmail } = req.body;
+    const allowedMethods = new Set(["online", "cash"]);
+    if (!allowedMethods.has(paymentMethod)) {
+      res.status(400).json({
+        success: false,
+        message: "Payment method must be 'online' or 'cash'.",
+      });
+      return;
+    }
+
+    const db = await getDb();
+    const booking = await db
+      .collection("serviceRequests")
+      .findOne({ _id: new ObjectId(id) });
+
+    if (!booking) {
+      res.status(404).json({ success: false, message: "Booking not found." });
+      return;
+    }
+
+    if (customerEmail && booking.customerEmail && booking.customerEmail !== customerEmail.trim()) {
+      res.status(403).json({
+        success: false,
+        message: "Only the booking customer can make this payment.",
+      });
+      return;
+    }
+
+    if (booking.status !== "completed") {
+      res.status(400).json({
+        success: false,
+        message: "Payment is only available after the technician completes the task.",
+      });
+      return;
+    }
+
+    if (booking.paymentStatus === "paid") {
+      res.status(409).json({
+        success: false,
+        message: "This booking has already been paid.",
+      });
+      return;
+    }
+
+    const paidAt = new Date();
+    await db.collection("serviceRequests").updateOne(
+      { _id: new ObjectId(id) },
+      {
+        $set: {
+          paymentStatus: "paid",
+          paymentMethod,
+          paidAt,
+        },
+      },
+    );
+
+    res.json({
+      success: true,
+      paymentStatus: "paid",
+      paymentMethod,
+      paidAt,
+    });
+  } catch (error) {
+    console.error("Payment error:", error);
+    res.status(500).json({ success: false, message: "Failed to process payment." });
   }
 });
 
