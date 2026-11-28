@@ -191,7 +191,8 @@ router.post("/:id/requests", async (req: Request, res: Response) => {
       return;
     }
 
-    const { phone, address, preferredDate, problemDescription } = req.body;
+    const { phone, address, preferredDate, problemDescription, customerEmail } =
+      req.body;
 
     if (!phone?.trim() || !address?.trim() || !problemDescription?.trim()) {
       res.status(400).json({
@@ -214,7 +215,9 @@ router.post("/:id/requests", async (req: Request, res: Response) => {
     const requestDoc = {
       serviceId: new ObjectId(id),
       serviceTitle: service.title,
+      basePrice: Number(service.basePrice) || 0,
       technicianEmail: service.technicianEmail,
+      customerEmail: customerEmail?.trim() || "",
       phone: phone.trim(),
       address: address.trim(),
       preferredDate: preferredDate?.trim() || "",

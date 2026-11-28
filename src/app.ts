@@ -2,6 +2,7 @@ import path from "path";
 import cors from "cors";
 import express, { type Express, type Request, type Response } from "express";
 import servicesRouter from "./routes/services";
+import dashboardRouter from "./routes/dashboard";
 
 const app: Express = express();
 
@@ -29,5 +30,6 @@ app.get("/api", (_req: Request, res: Response) => {
 });
 
 app.use("/api/services", servicesRouter);
+app.use("/api/dashboard", dashboardRouter);
 
 export default app;
