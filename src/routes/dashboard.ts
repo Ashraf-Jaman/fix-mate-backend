@@ -183,7 +183,7 @@ router.post("/requests/:id/pay", async (req: Request, res: Response) => {
     }
 
     const { paymentMethod, customerEmail } = req.body;
-    const allowedMethods = new Set(["online", "cash"]);
+    const allowedMethods = new Set(["online", "cash", "stripe"]);
     if (!allowedMethods.has(paymentMethod)) {
       res.status(400).json({
         success: false,
