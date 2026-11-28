@@ -7,10 +7,24 @@ import paymentsRouter from "./routes/payments";
 
 const app: Express = express();
 
+// Trust reverse proxy headers (Render, Railway, Vercel, Nginx) for req.protocol
+app.set("trust proxy", 1);
+
+const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
+  .split(",")
+  .map((o) => o.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
 // Middleware
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL || "http://localhost:3000",
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ""))) {
+        callback(null, true);
+      } else {
+        callback(new Error("Not allowed by CORS"));
+      }
+    },
     credentials: true,
   }),
 );
@@ -24,6 +38,14 @@ app.use(
 // Parse JSON for all other routes
 app.use(express.json());
 app.use("/uploads", express.static(path.resolve(process.cwd(), "uploads")));
+
+// Health check
+app.get("/", (_req, res) => {
+  res.json({ status: "ok", service: "fix-mate-backend" });
+});
+app.get("/api/health", (_req, res) => {
+  res.json({ status: "ok" });
+});
 
 // Routes
 app.use("/api/services", servicesRouter);
