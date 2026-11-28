@@ -1,0 +1,149 @@
+import fs from "fs";
+import path from "path";
+import { Router, type Request, type Response } from "express";
+import multer from "multer";
+import { getDb } from "../db";
+
+const router = Router();
+
+const uploadsDir = path.resolve(process.cwd(), "uploads");
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    cb(null, uploadsDir);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const safeName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+    cb(null, safeName);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only image files are allowed"));
+    }
+  },
+});
+
+const VALID_SERVICE_MODES = new Set(["in-home", "drop-off", "remote"]);
+
+
+router.post("/", upload.single("image"), async (req: Request, res: Response) => {
+  try {
+    const {
+      title,
+      category,
+      description,
+      basePrice,
+      estimatedDuration,
+      serviceMode,
+      serviceArea,
+      technicianName,
+      technicianEmail,
+    } = req.body;
+
+    if (
+      !title?.trim() ||
+      !category?.trim() ||
+      !description?.trim() ||
+      basePrice === undefined ||
+      !estimatedDuration?.trim() ||
+      !serviceMode?.trim() ||
+      !serviceArea?.trim() ||
+      !technicianName?.trim() ||
+      !technicianEmail?.trim()
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "All required service fields must be provided.",
+      });
+      return;
+    }
+
+    const parsedPrice = Number(basePrice);
+    if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      res.status(400).json({
+        success: false,
+        message: "Base price must be a valid non-negative number.",
+      });
+      return;
+    }
+
+    if (!VALID_SERVICE_MODES.has(serviceMode.trim())) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid service mode.",
+      });
+      return;
+    }
+
+    const imageUrl = req.file
+      ? `${req.protocol}://${req.get("host")}/uploads/${req.file.filename}`
+      : "";
+
+    const serviceDoc = {
+      title: title.trim(),
+      category: category.trim(),
+      description: description.trim(),
+      image: imageUrl,
+      basePrice: parsedPrice,
+      estimatedDuration: estimatedDuration.trim(),
+      serviceMode: serviceMode.trim(),
+      serviceArea: serviceArea.trim(),
+      technicianName: technicianName.trim(),
+      technicianEmail: technicianEmail.trim(),
+      approvalStatus: "pending",
+      isAvailable: true,
+      createdAt: new Date(),
+    };
+
+    const db = await getDb();
+    const result = await db.collection("services").insertOne(serviceDoc);
+
+    res.status(201).json({
+      success: true,
+      message: "Service submitted successfully.",
+      service: {
+        _id: result.insertedId,
+        ...serviceDoc,
+      },
+    });
+  } catch (error) {
+    console.error("Error creating service:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to save service. Please try again.",
+    });
+  }
+});
+
+
+router.get("/", async (_req: Request, res: Response) => {
+  try {
+    const db = await getDb();
+    const services = await db
+      .collection("services")
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    res.json({ success: true, services });
+  } catch (error) {
+    console.error("Error fetching services:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch services.",
+    });
+  }
+});
+
+export default router;
