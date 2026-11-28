@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { Router, type Request, type Response } from "express";
+import { ObjectId } from "mongodb";
 import multer from "multer";
 import { getDb } from "../db";
 
@@ -142,6 +143,101 @@ router.get("/", async (_req: Request, res: Response) => {
     res.status(500).json({
       success: false,
       message: "Failed to fetch services.",
+    });
+  }
+});
+
+/**
+ * GET /api/services/:id
+ * Fetches a single service by MongoDB ObjectId.
+ */
+router.get("/:id", async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    if (!ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: "Invalid service ID." });
+      return;
+    }
+
+    const db = await getDb();
+    const service = await db
+      .collection("services")
+      .findOne({ _id: new ObjectId(id) });
+
+    if (!service) {
+      res.status(404).json({ success: false, message: "Service not found." });
+      return;
+    }
+
+    res.json({ success: true, service });
+  } catch (error) {
+    console.error("Error fetching service:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch service.",
+    });
+  }
+});
+
+/**
+ * POST /api/services/:id/requests
+ * Creates a repair/booking request for a specific service.
+ */
+router.post("/:id/requests", async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    if (!ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: "Invalid service ID." });
+      return;
+    }
+
+    const { phone, address, preferredDate, problemDescription } = req.body;
+
+    if (!phone?.trim() || !address?.trim() || !problemDescription?.trim()) {
+      res.status(400).json({
+        success: false,
+        message: "Phone number, address, and problem description are required.",
+      });
+      return;
+    }
+
+    const db = await getDb();
+    const service = await db
+      .collection("services")
+      .findOne({ _id: new ObjectId(id) });
+
+    if (!service) {
+      res.status(404).json({ success: false, message: "Service not found." });
+      return;
+    }
+
+    const requestDoc = {
+      serviceId: new ObjectId(id),
+      serviceTitle: service.title,
+      technicianEmail: service.technicianEmail,
+      phone: phone.trim(),
+      address: address.trim(),
+      preferredDate: preferredDate?.trim() || "",
+      problemDescription: problemDescription.trim(),
+      status: "pending",
+      createdAt: new Date(),
+    };
+
+    const result = await db.collection("serviceRequests").insertOne(requestDoc);
+
+    res.status(201).json({
+      success: true,
+      message: "Repair request submitted successfully.",
+      request: {
+        _id: result.insertedId,
+        ...requestDoc,
+      },
+    });
+  } catch (error) {
+    console.error("Error submitting repair request:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to submit repair request.",
     });
   }
 });
